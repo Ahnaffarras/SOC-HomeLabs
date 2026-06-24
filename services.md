@@ -10,7 +10,7 @@ Technical notes on each service in the `docker-compose.yml`.
 ┌──────────────────────────────────────────────────────────────┐
 │  HOST NETWORK (network_mode: host)                           │
 │  ┌──────────┐                                                │
-│  │ Suricata │  ← Directly sniffs enp1s0 (host NIC)          │
+│  │ Suricata │  ← Directly sniffs enp1s0 (host NIC)           │
 │  └──────────┘                                                │
 └──────────────────────────────────────────────────────────────┘
 
@@ -18,12 +18,12 @@ Technical notes on each service in the `docker-compose.yml`.
 │  BRIDGE NETWORK: soc-net                                     │
 │                                                              │
 │  TheHive Stack         MISP Stack       Shuffle Stack        │
-│  ┌───────────┐         ┌──────────┐     ┌────────────────┐  │
-│  │ thehive   │         │ misp_web │     │shuffle-frontend│  │
-│  │ cassandra │         │ misp_db  │     │shuffle-backend │  │
-│  │ elastic.. │         │ redis    │     │shuffle-orborus │  │
-│  └───────────┘         └──────────┘     │shuffle-opensrch│  │
-│                                         └────────────────┘  │
+│  ┌───────────┐         ┌──────────┐     ┌────────────────┐   │
+│  │ thehive   │         │ misp_web │     │shuffle-frontend│   │
+│  │ cassandra │         │ misp_db  │     │shuffle-backend │   │
+│  │ elastic.. │         │ redis    │     │shuffle-orborus │   │
+│  └───────────┘         └──────────┘     │shuffle-opensrch│   │
+│                                         └────────────────┘   │
 └──────────────────────────────────────────────────────────────┘
 ```
 
