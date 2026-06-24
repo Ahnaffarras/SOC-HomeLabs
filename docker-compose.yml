@@ -1,0 +1,316 @@
+# =============================================================================
+# SOC Homelab — docker-compose.yml
+# =============================================================================
+#
+# Deskripsi : Deploy full SOC stack — IDS, Case Management, Threat
+#             Intelligence, dan SOAR — dalam satu host (VM1).
+#
+# VM        : VM1 — Ubuntu Server 22.04 (IP: 10.10.100.100)
+# Interface : enp1s0  ← sesuaikan dengan NIC host kamu
+#
+# Prasyarat sebelum docker compose up:
+#   1. vm.max_map_count=262144  (wajib untuk Elasticsearch & OpenSearch)
+#        sudo sysctl -w vm.max_map_count=262144
+#   2. TLS cert untuk MISP sudah di-generate:
+#        openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+#          -keyout misp.key -out misp.crt \
+#          -subj "/CN=soc.lab/O=SOC Lab/C=ID"
+#   3. Folder log Suricata sudah ada:
+#        mkdir -p logs/suricata
+#
+# Perintah umum:
+#   docker compose up -d          # Start semua service
+#   docker compose ps             # Cek status container
+#   docker compose down           # Stop (volume/data tetap aman)
+#   docker compose down -v        # Stop + HAPUS semua volume (data hilang!)
+#   docker compose logs -f <svc>  # Ikuti log container tertentu
+#
+#   MEMORY NOTE:
+#   Semua nilai mem_limit di bawah adalah MINIMUM agar lab bisa berjalan.
+#   Untuk setup stabil (20 GB RAM), lihat tabel recommended di docs/services.md.
+#
+# =============================================================================
+
+services:
+
+  # ============================================================
+  # 1. SURICATA — Network Intrusion Detection System (IDS)
+  # ============================================================
+  # Berjalan di host network mode agar bisa sniff langsung di NIC.
+  # Ganti "-i enp1s0" sesuai nama interface kamu (cek: ip link show).
+  #
+  # Log output: ./logs/suricata/
+  #   - eve.json  → semua event (alert, DNS, HTTP, flow) dalam format JSON
+  #   - fast.log  → ringkasan alert format teks
+  #
+  # Capabilities yang dibutuhkan:
+  #   NET_ADMIN  → modifikasi setting jaringan
+  #   SYS_NICE   → prioritas CPU scheduling
+  #   NET_RAW    → raw socket untuk packet capture
+  #
+  # Minimum RAM: 768 MB | Recommended: 1.5 GB
+  # ============================================================
+  suricata:
+    image: jasonish/suricata:latest
+    container_name: suricata
+    restart: always
+    network_mode: "host"
+    command: -i enp1s0
+    cap_add:
+      - NET_ADMIN
+      - SYS_NICE
+      - NET_RAW
+    volumes:
+      - ./logs/suricata:/var/log/suricata
+    mem_limit: 768m
+
+  # ============================================================
+  # 2. THEHIVE STACK — Incident Case Management
+  # ============================================================
+  # Terdiri dari 3 container: cassandra, elasticsearch, thehive.
+  # Start order: cassandra & elasticsearch harus healthy dulu
+  # sebelum thehive mau berjalan (lihat depends_on).
+  # Akses: http://10.10.100.100:9000
+  # Login default: admin@thehive.local / secret  ← ganti segera!
+  # ============================================================
+
+  # Database utama TheHive (NoSQL)
+  # Minimum RAM: 1.2 GB | Recommended: 2 GB
+  cassandra:
+    image: cassandra:4
+    container_name: cassandra
+    restart: always
+    environment:
+      - CASSANDRA_CLUSTER_NAME=TheHive
+      - "MAX_HEAP_SIZE=768M"    # Heap JVM Cassandra — min 768M, rec 1024M
+      - "HEAP_NEWSIZE=200M"     # New gen heap       — min 200M, rec 256M
+    volumes:
+      - cassandradata:/var/lib/cassandra
+    networks:
+      - soc-net
+    mem_limit: 1.2g
+    # Aturan: mem_limit >= MAX_HEAP_SIZE + 512M overhead JVM
+
+  # Search & index engine untuk TheHive
+  # Minimum RAM: 1.1 GB | Recommended: 2 GB
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.9
+    container_name: elasticsearch_thehive
+    restart: always
+    environment:
+      - discovery.type=single-node
+      - "ES_JAVA_OPTS=-Xms768m -Xmx768m"  # Heap ES — min 768m, rec 1g
+      - xpack.security.enabled=false        # Disabled untuk lab; aktifkan di prod
+    volumes:
+      - elasticsearchdata:/usr/share/elasticsearch/data
+    networks:
+      - soc-net
+    mem_limit: 1.1g
+
+  # TheHive 5 — Platform manajemen kasus incident security
+  # Minimum RAM: 1 GB | Recommended: 1.5 GB
+  thehive:
+    image: strangebee/thehive:5.2
+    container_name: thehive
+    restart: always
+    depends_on:
+      - cassandra
+      - elasticsearch
+    ports:
+      - "9000:9000"
+    environment:
+      - JVM_OPTS="-Xms768m -Xmx768m"  # Heap TheHive — min 768m, rec 1g
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - soc-net
+    mem_limit: 1g
+
+  # ============================================================
+  # 3. MISP — Malware Information Sharing Platform
+  # ============================================================
+  # Platform threat intelligence — IoC, threat feeds, event sharing.
+  # Terdiri dari: misp_db (MariaDB), misp_web (core app), redis (cache).
+  # Akses: https://10.10.100.100:8443  (HTTPS self-signed)
+  # Login: admin@admin.test / MISP_ADMIN_PASSPHRASE di bawah
+  #
+  # WAJIB sebelum start:
+  #   - File misp.crt dan misp.key harus ada di direktori yang sama
+  #     dengan docker-compose.yml ini (jangan di-commit ke git!)
+  # ============================================================
+
+  # Database MISP (MariaDB)
+  # Minimum RAM: 512 MB | Recommended: 1 GB
+  misp_db:
+    image: mariadb:10.11
+    container_name: misp_db
+    restart: always
+    environment:
+      - MARIADB_DATABASE=misp
+      - MARIADB_USER=misp
+      - MARIADB_PASSWORD=misp              # ← Ganti di environment prod
+      - MARIADB_ROOT_PASSWORD=misproot     # ← Ganti di environment prod
+    volumes:
+      - misp_db_data:/var/lib/mysql
+    networks:
+      - soc-net
+    mem_limit: 512m
+
+  # MISP Web Application (PHP/Apache)
+  # Minimum RAM: 1 GB | Recommended: 1.5 GB
+  misp_web:
+    image: ghcr.io/misp/misp-docker/misp-core:latest
+    container_name: misp_web
+    restart: always
+    depends_on:
+      - misp_db
+      - redis
+    ports:
+      - "8443:443"   # HTTPS — akses lewat https://10.10.100.100:8443
+    environment:
+      # URL yang dipakai MISP untuk referensi diri sendiri
+      - BASEURL=https://10.10.100.100:8443
+      - EXTERNAL_BASEURL=https://10.10.100.100:8443
+      - REST_CLIENT_BASE_URL=https://10.10.100.100:8443
+
+      # Kredensial admin awal — ganti setelah login pertama!
+      - MISP_ADMIN_EMAIL=admin@admin.test
+      - MISP_ADMIN_PASSPHRASE=PasswordAman123!
+
+      # Koneksi ke misp_db
+      - MISP_DB_HOST=misp_db
+      - MYSQL_HOST=misp_db
+      - DB_HOST=misp_db
+      - MYSQL_USER=misp
+      - MYSQL_PASSWORD=misp
+      - MYSQL_DATABASE=misp
+
+      # Koneksi ke redis
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=mispredispassword   # Harus sama dengan perintah redis
+
+      - MISP_CONFIGURE_SSL=true            # Aktifkan HTTPS dengan cert yang di-mount
+    hostname: misp-server
+    domainname: soc.lab
+    volumes:
+      - misp_web_data:/var/www/MISP
+      - ./misp.crt:/etc/ssl/private/misp.crt   # TLS cert (generate lokal, jangan commit)
+      - ./misp.key:/etc/ssl/private/misp.key   # TLS key  (generate lokal, jangan commit)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - soc-net
+    mem_limit: 1g
+
+  # Cache untuk MISP (Redis)
+  # Minimum RAM: 256 MB | Recommended: 512 MB
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    restart: always
+    command: redis-server --requirepass mispredispassword
+    # Password harus sama dengan REDIS_PASSWORD di misp_web
+    networks:
+      - soc-net
+    mem_limit: 256m
+
+  # ============================================================
+  # 4. SHUFFLE — Security Orchestration, Automation & Response (SOAR)
+  # ============================================================
+  # Platform otomasi alur kerja SOC — koneksi TheHive, MISP, notifikasi, dll.
+  # Terdiri dari 4 container: frontend, backend, orborus (worker), opensearch.
+  # Akses: http://10.10.100.100:3001 (HTTP) atau :3443 (HTTPS)
+  # Setup pertama: buat akun admin saat pertama kali buka browser.
+  #
+  # Catatan: shuffle-orborus membutuhkan akses ke Docker socket
+  # (/var/run/docker.sock) untuk spawn worker container saat eksekusi workflow.
+  # ============================================================
+
+  # UI Frontend Shuffle (Nginx/React)
+  # Minimum RAM: 512 MB | Recommended: 512 MB (sudah cukup)
+  shuffle-frontend:
+    image: ghcr.io/shuffle/shuffle-frontend:latest
+    container_name: shuffle-frontend
+    restart: always
+    ports:
+      - "3001:80"    # HTTP
+      - "3443:443"   # HTTPS
+    environment:
+      - BACKEND_HOSTNAME=shuffle-backend   # Nama container backend (Docker DNS)
+    networks:
+      - soc-net
+    mem_limit: 512m
+
+  # Backend & Workflow Engine Shuffle
+  # Minimum RAM: 1 GB | Recommended: 1.5 GB
+  shuffle-backend:
+    image: ghcr.io/shuffle/shuffle-backend:latest
+    container_name: shuffle-backend
+    restart: always
+    environment:
+      - SHUFFLE_OPENSEARCH_URL=http://shuffle-opensearch:9200
+      - ORG_ID=Shuffle
+      - DOCKER_API_VERSION=1.40
+    depends_on:
+      - shuffle-opensearch
+    networks:
+      - soc-net
+    mem_limit: 1g
+
+  # Orborus — Worker spawner (butuh Docker socket)
+  # Minimum RAM: 256 MB | Recommended: 512 MB
+  shuffle-orborus:
+    image: ghcr.io/shuffle/shuffle-orborus:latest
+    container_name: shuffle-orborus
+    restart: always
+    environment:
+      - SHUFFLE_OPENSEARCH_URL=http://shuffle-opensearch:9200
+      - BASE_URL=http://shuffle-backend:5001
+      - DOCKER_API_VERSION=1.40
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # Wajib untuk eksekusi workflow app
+    networks:
+      - soc-net
+    mem_limit: 256m
+
+  # OpenSearch — Data store Shuffle (workflow, hasil eksekusi, audit)
+  # Minimum RAM: 1.2 GB | Recommended: 2 GB
+  shuffle-opensearch:
+    image: opensearchproject/opensearch:2.11.0
+    container_name: shuffle-opensearch
+    restart: always
+    environment:
+      - "OPENSEARCH_JAVA_OPTS=-Xms768m -Xmx768m"  # Heap — min 768m, rec 1g
+      - discovery.type=single-node
+      - plugins.security.disabled=true              # Disabled untuk lab
+    volumes:
+      - shuffle_opensearch_data:/usr/share/opensearch/data
+    networks:
+      - soc-net
+    mem_limit: 1.2g
+
+# =============================================================================
+# NETWORKS
+# =============================================================================
+# soc-net: bridge network internal untuk semua service (kecuali Suricata).
+# Semua container dalam soc-net bisa saling akses lewat nama container (DNS).
+# =============================================================================
+networks:
+  soc-net:
+    driver: bridge
+
+# =============================================================================
+# VOLUMES — Named Docker Volumes (persist saat docker compose down)
+# =============================================================================
+# Data hilang permanen jika menjalankan: docker compose down -v
+#
+# Backup manual:
+#   docker run --rm -v <volume>:/src -v $(pwd)/backups:/dst \
+#     alpine tar czf /dst/<volume>_$(date +%Y%m%d).tar.gz -C /src .
+# =============================================================================
+volumes:
+  cassandradata:           # Data Cassandra (TheHive cases, alerts, observables)
+  elasticsearchdata:       # Index Elasticsearch (TheHive search)
+  misp_db_data:            # Database MariaDB (MISP events, IoC, users)
+  misp_web_data:           # File aplikasi MISP (/var/www/MISP)
+  shuffle_opensearch_data: # Data OpenSearch (Shuffle workflows, audit logs)
