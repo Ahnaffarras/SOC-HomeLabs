@@ -35,7 +35,7 @@ The lab is intentionally resource-constrained (memory limits on all containers) 
 │  │                     VM1 — Ubuntu Server                       │  │
 │  │                                                               │  │
 │  │   ┌────────────┐   Alerts   ┌───────────┐  Intel  ┌───────┐   │  │
-│  │   │  Suricata  │──────────▶│  TheHive  │◀─────▶│ MISP  │   │  │
+│  │   │  Suricata  │──────────▶│  TheHive  │◀──────▶│ MISP  │   │  │
 │  │   │   (IDS)    │            │  (Cases)  │         │       │   │  │
 │  │   └────────────┘            └─────┬─────┘         └───────┘   │  │
 │  │                                   │ Triggers                  │  │
