@@ -53,7 +53,7 @@ services:
   suricata:
     image: jasonish/suricata:latest
     container_name: suricata
-    restart: always
+    # restart: always
     network_mode: "host"
     command: -i enp1s0
     cap_add:
@@ -79,7 +79,7 @@ services:
   cassandra:
     image: cassandra:4
     container_name: cassandra
-    restart: always
+    # restart: always
     environment:
       - CASSANDRA_CLUSTER_NAME=TheHive
       - "MAX_HEAP_SIZE=768M"    # Heap JVM Cassandra — min 768M, rec 1024M
@@ -96,7 +96,7 @@ services:
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:7.17.9
     container_name: elasticsearch_thehive
-    restart: always
+    # restart: always
     environment:
       - discovery.type=single-node
       - "ES_JAVA_OPTS=-Xms768m -Xmx768m"  # Heap ES — min 768m, rec 1g
@@ -112,7 +112,7 @@ services:
   thehive:
     image: strangebee/thehive:5.2
     container_name: thehive
-    restart: always
+    # restart: always
     depends_on:
       - cassandra
       - elasticsearch
@@ -144,7 +144,7 @@ services:
   misp_db:
     image: mariadb:10.11
     container_name: misp_db
-    restart: always
+    # restart: always
     environment:
       - MARIADB_DATABASE=misp
       - MARIADB_USER=misp
@@ -161,7 +161,7 @@ services:
   misp_web:
     image: ghcr.io/misp/misp-docker/misp-core:latest
     container_name: misp_web
-    restart: always
+    # restart: always
     depends_on:
       - misp_db
       - redis
@@ -207,7 +207,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: redis
-    restart: always
+    # restart: always
     command: redis-server --requirepass mispredispassword
     # Password harus sama dengan REDIS_PASSWORD di misp_web
     networks:
@@ -231,7 +231,7 @@ services:
   shuffle-frontend:
     image: ghcr.io/shuffle/shuffle-frontend:latest
     container_name: shuffle-frontend
-    restart: always
+    # restart: always
     ports:
       - "3001:80"    # HTTP
       - "3443:443"   # HTTPS
@@ -246,7 +246,7 @@ services:
   shuffle-backend:
     image: ghcr.io/shuffle/shuffle-backend:latest
     container_name: shuffle-backend
-    restart: always
+    # restart: always
     environment:
       - SHUFFLE_OPENSEARCH_URL=http://shuffle-opensearch:9200
       - ORG_ID=Shuffle
@@ -262,7 +262,7 @@ services:
   shuffle-orborus:
     image: ghcr.io/shuffle/shuffle-orborus:latest
     container_name: shuffle-orborus
-    restart: always
+    # restart: always
     environment:
       - SHUFFLE_OPENSEARCH_URL=http://shuffle-opensearch:9200
       - BASE_URL=http://shuffle-backend:5001
@@ -278,7 +278,7 @@ services:
   shuffle-opensearch:
     image: opensearchproject/opensearch:2.11.0
     container_name: shuffle-opensearch
-    restart: always
+    # restart: always
     environment:
       - "OPENSEARCH_JAVA_OPTS=-Xms768m -Xmx768m"  # Heap — min 768m, rec 1g
       - discovery.type=single-node
